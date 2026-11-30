@@ -3,7 +3,6 @@ package com.phaize.companion
 import android.content.Context
 import androidx.compose.animation.core.AnimationSpec
 import androidx.compose.animation.core.FastOutSlowInEasing
-import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloat
@@ -48,8 +47,6 @@ import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.StrokeCap
-import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.PointMode
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.text.font.FontWeight
@@ -59,7 +56,7 @@ import kotlinx.coroutines.delay
 
 /** The colour themes. The accent drives glows, toggles, the nav bar and every highlight. */
 enum class Theme(val label:String,val accent:Color,val dim:Color){
- Hologram("Hologram (Default)",Color(0xFF4FD8E8),Color(0xFF1F6F7D)),
+ Hologram("Hologram (Default)",Color(0xFF24DED3),Color(0xFF185D65)),
  Aurora("Aurora",Color(0xFFA78BFA),Color(0xFF5B49A8)),
  Ember("Ember",Color(0xFFF1A65E),Color(0xFF9A5B1F))
 }
@@ -68,16 +65,16 @@ enum class Theme(val label:String,val accent:Color,val dim:Color){
 object Pal {
  var accent by mutableStateOf(Theme.Hologram.accent)
  var dim by mutableStateOf(Theme.Hologram.dim)
- val bg=Color(0xFF050B11)
- val bg2=Color(0xFF0A1822)
- val panel=Color(0xFF0B1821)
- val panelHi=Color(0xFF112530)
- val text=Color(0xFFEAF6F8)
- val muted=Color(0xFF8FA9B5)
+ val bg=Color(0xFF0A1016)
+ val bg2=Color(0xFF101A23)
+ val panel=Color(0xFF111C25)
+ val panelHi=Color(0xFF1B2B36)
+ val text=Color(0xFFF1F6F8)
+ val muted=Color(0xFFACBFC9)
  val amber=Color(0xFFF1BD72)
  val red=Color(0xFFEA8B8B)
  val green=Color(0xFF82DAAE)
- val border:Color get()=accent.copy(alpha=.30f)
+ val border:Color get()=accent.copy(alpha=.22f)
  fun useTheme(t:Theme){accent=t.accent;dim=t.dim}
 }
 
@@ -98,23 +95,31 @@ val LocalAnim=compositionLocalOf{true}
 
 fun <T> motion(on:Boolean,spec:AnimationSpec<T>):AnimationSpec<T> = if(on) spec else snap()
 
-/** Dark navy backdrop with a slow accent glow and the dotted grid used on the desktop. */
-@Composable fun Modifier.phaizeBackground():Modifier {
- val on=LocalAnim.current
- val drift=if(on) rememberInfiniteTransition(label="bg").animateFloat(0f,1f,infiniteRepeatable(tween(16000,easing=LinearEasing),RepeatMode.Reverse),label="drift") else null
- return this.drawWithCache{
-  val step=26.dp.toPx()
-  val points=ArrayList<Offset>()
-  var y=step/2
-  while(y<size.height){var x=step/2;while(x<size.width){points.add(Offset(x,y));x+=step};y+=step}
-  onDrawBehind{
-   drawRect(Brush.verticalGradient(listOf(Pal.bg2,Pal.bg)))
-   val t=drift?.value?:.5f
-   val centre=Offset(size.width*(.15f+.7f*t),size.height*.10f)
-   drawCircle(Brush.radialGradient(listOf(Pal.accent.copy(alpha=.12f),Color.Transparent),center=centre,radius=size.width),radius=size.width,center=centre)
-   drawPoints(points,PointMode.Points,Pal.accent.copy(alpha=.08f),strokeWidth=2.2.dp.toPx(),cap=StrokeCap.Round)
-  }
- }
+/** A static console grid with a soft accent near the top of the screen. */
+fun Modifier.phaizeBackground(): Modifier = drawWithCache {
+    val step = 26.dp.toPx()
+    val points = ArrayList<Offset>()
+    var y = step / 2
+    while (y < size.height) {
+        var x = step / 2
+        while (x < size.width) {
+            points.add(Offset(x, y))
+            x += step
+        }
+        y += step
+    }
+    val background = Brush.verticalGradient(listOf(Pal.bg2, Pal.bg))
+    val center = Offset(size.width * .3f, 0f)
+    val glow = Brush.radialGradient(
+        colors = listOf(Pal.accent.copy(alpha = .07f), Color.Transparent),
+        center = center,
+        radius = size.width.coerceAtLeast(1f)
+    )
+    onDrawBehind {
+        drawRect(background)
+        drawRect(glow)
+        drawPoints(points, PointMode.Points, Pal.accent.copy(alpha = .065f), strokeWidth = 1.dp.toPx())
+    }
 }
 
 /** Presses shrink slightly, like the desktop buttons. */
@@ -126,13 +131,20 @@ fun <T> motion(on:Boolean,spec:AnimationSpec<T>):AnimationSpec<T> = if(on) spec 
  return this.graphicsLayer{scaleX=scale;scaleY=scale}.clickable(interactionSource=source,indication=null,onClick=onClick)
 }
 
-/** Fades and rises into place, a little later for each following item. */
-@Composable fun Modifier.enter(index:Int):Modifier {
- val on=LocalAnim.current
- var shown by remember{mutableStateOf(!on)}
- LaunchedEffect(Unit){if(on){delay(index.coerceIn(0,8)*45L);shown=true}}
- val a by animateFloatAsState(if(shown)1f else 0f,motion(on,tween(380,easing=FastOutSlowInEasing)),label="enter")
- return this.graphicsLayer{alpha=a;translationY=(1f-a)*24.dp.toPx()}
+/** Shared cards fade in with a short stagger when animations are enabled. */
+@Composable fun Modifier.enter(index: Int): Modifier {
+    val on = LocalAnim.current
+    var shown by remember { mutableStateOf(!on) }
+    LaunchedEffect(on) {
+        if (on && !shown) delay(index.coerceIn(0, 4) * 20L)
+        shown = true
+    }
+    val opacity by animateFloatAsState(
+        if (!on || shown) 1f else 0f,
+        motion(on, tween(180, easing = FastOutSlowInEasing)),
+        label = "enter"
+    )
+    return graphicsLayer { this.alpha = if (on) opacity else 1f }
 }
 
 /** The rounded dark-glass panel with a thin accent border used for every card. */
@@ -150,16 +162,22 @@ fun <T> motion(on:Boolean,spec:AnimationSpec<T>):AnimationSpec<T> = if(on) spec 
 
 @Composable fun Info(text:String,color:Color=Pal.muted){Text(text,color=color,style=MaterialTheme.typography.bodySmall)}
 
-/** A status dot that gently pulses while live. */
-@Composable fun LiveDot(live:Boolean){
- val on=LocalAnim.current
- val colour=if(live)Pal.green else Pal.amber
- val pulse=if(on) rememberInfiniteTransition(label="dot").animateFloat(0f,1f,infiniteRepeatable(tween(1500),RepeatMode.Restart),label="pulse") else null
- Canvas(Modifier.size(14.dp)){
-  val p=pulse?.value?:0f
-  drawCircle(colour.copy(alpha=.35f*(1f-p)),radius=size.minDimension/2*(.45f+.55f*p))
-  drawCircle(colour,radius=size.minDimension/5f)
- }
+/** Only live activity pulses, and only when animations are enabled. */
+@Composable fun LiveDot(live: Boolean, color: Color = if (live) Pal.green else Pal.amber) {
+    val pulse = if (live && LocalAnim.current) {
+        rememberInfiniteTransition(label = "dot").animateFloat(
+            initialValue = 0f,
+            targetValue = 1f,
+            animationSpec = infiniteRepeatable(tween(2200), RepeatMode.Reverse),
+            label = "pulse"
+        )
+    } else null
+    Canvas(Modifier.size(14.dp)) {
+        pulse?.let {
+            drawCircle(color.copy(alpha = .16f * it.value), radius = size.minDimension / 2)
+        }
+        drawCircle(color, radius = size.minDimension / 4)
+    }
 }
 
 // ---- Settings building blocks, after the desktop Settings page: icon, title and subtitle cards; grouped rows with the control on the right.

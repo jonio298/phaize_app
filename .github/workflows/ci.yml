@@ -13,7 +13,65 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
-      - run: npm test
+      - name: Run gateway tests
+        run: npm test
+      - name: Check demo gateway startup
+        timeout-minutes: 1
+        shell: bash
+        run: |
+          node --input-type=module <<'NODE'
+          import { spawn } from 'node:child_process';
+          import { randomBytes } from 'node:crypto';
+          import { setTimeout as delay } from 'node:timers/promises';
+
+          const host = '127.0.0.1';
+          const port = '8787';
+          const token = randomBytes(32).toString('hex');
+          const gateway = spawn(process.execPath, ['src/server.mjs'], {
+            env: {
+              ...process.env,
+              PHAIZE_DEMO: '1',
+              PHAIZE_HOST: host,
+              PHAIZE_PORT: port,
+              PHAIZE_MOBILE_TOKEN: token,
+            },
+            stdio: ['ignore', 'inherit', 'inherit'],
+          });
+          let spawnError;
+          gateway.on('error', (error) => { spawnError = error; });
+          const closed = new Promise((resolve) => gateway.once('close', resolve));
+
+          try {
+            const deadline = performance.now() + 20_000;
+            let response;
+            while (performance.now() < deadline) {
+              if (spawnError) throw spawnError;
+              if (gateway.exitCode !== null || gateway.signalCode !== null) {
+                throw new Error('Demo gateway exited before serving a snapshot');
+              }
+              try {
+                response = await fetch(`http://${host}:${port}/v1/snapshot`, {
+                  headers: { Authorization: `Bearer ${token}` },
+                  redirect: 'error',
+                  signal: AbortSignal.timeout(1_000),
+                });
+                break;
+              } catch {
+                await delay(250);
+              }
+            }
+            if (!response) throw new Error('Timed out waiting for the demo gateway');
+            if (!response.ok) throw new Error(`Snapshot returned HTTP ${response.status}`);
+            const snapshot = await response.json();
+            if (snapshot.mode !== 'demo') throw new Error('Snapshot did not report demo mode');
+            console.log('Authenticated snapshot reported demo mode');
+          } finally {
+            if (gateway.pid && gateway.exitCode === null && gateway.signalCode === null) {
+              gateway.kill('SIGKILL');
+            }
+            await closed;
+          }
+          NODE
   android:
     runs-on: ubuntu-latest
     steps:
@@ -28,6 +86,8 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.13'
+      - name: Run Android debug unit tests
+        run: gradle -p android :app:testDebugUnitTest --no-daemon --console=plain
       - name: Build debug APK
         run: |
           set +e

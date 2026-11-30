@@ -48,7 +48,7 @@ private val successGreen=Color(0xFF82DAAE)
  var priority by remember{mutableStateOf("normal")}
  PaneList("Goal delegator"){
   item{Panel("Delegate a development objective"){
-   Note("The desktop coordinator plans subtasks, selects permitted agents, and manages dependencies. Nothing executes on the phone.")
+   Note("The desktop coordinator plans subtasks, selects permitted agents, and manages dependencies. Nothing executes on the phone. Changing desktop rooms clears this draft so it cannot be sent to another room.")
    OutlinedTextField(goal,{goal=it.take(240)},label={Text("What should your team accomplish?")},modifier=Modifier.fillMaxWidth(),minLines=2)
    OutlinedTextField(instructions,{instructions=it.take(4000)},label={Text("Constraints and acceptance criteria")},modifier=Modifier.fillMaxWidth(),minLines=3,maxLines=7)
    Text("Priority",fontWeight=FontWeight.Medium)

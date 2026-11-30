@@ -14,15 +14,15 @@ import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.animateIntAsState
 import androidx.compose.animation.core.tween
-import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
-import androidx.compose.animation.shrinkVertically
-import androidx.compose.animation.slideInHorizontally
-import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
@@ -36,12 +36,14 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.shadow
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
@@ -50,12 +52,13 @@ import kotlinx.coroutines.launch
 import java.util.UUID
 import org.json.JSONObject
 
-private enum class Tab(val title:String,val subtitle:String,val short:String,val icon:ImageVector){
- Home("Overview","What your agents are doing","Home",Icons.Outlined.Dashboard),
- Agents("Agents","Who is working, and on what","Agents",Icons.Outlined.SmartToy),
- Work("Work","Tasks, chats, goals, reviews and builds","Work",Icons.Outlined.Checklist),
- Security("Security","Approvals and alerts","Security",Icons.Outlined.VerifiedUser),
- More("More","Log, errors, tools and settings","More",Icons.Outlined.Apps)
+private enum class Tab(val title:String,val subtitle:String,val icon:ImageVector){
+ Overview("Overview","Your desktop at a glance",Icons.Outlined.Home),
+ Tasks("Tasks","Manage tasks and permissions",Icons.Outlined.Checklist),
+ Agents("Agents","Who is working, and on what",Icons.Outlined.Groups),
+ Chat("Chat","Shared Agents Coop Chat",Icons.Outlined.ChatBubbleOutline),
+ Log("Log","System events and agent activity",Icons.Outlined.Description),
+ Settings("Settings","App and security configuration",Icons.Outlined.Settings)
 }
 /** Nothing is shown as live until a paired desktop answers: no sample agents, files, approvals or events. */
 private fun emptySnapshot():Snapshot=Snapshot(0,"offline",Host("Not paired",false,"unknown","unknown",0,0),emptyList(),emptyList(),emptyList(),emptyList(),emptyList(),0,0,0,false,false,false,0)
@@ -85,36 +88,60 @@ class MainActivity:ComponentActivity(){
  }
 }
 
-@Composable private fun StatusChip(live:Boolean,connected:Boolean){
- val shape=RoundedCornerShape(12.dp)
- Row(Modifier.clip(shape).background(Pal.panel).border(1.dp,Pal.border,shape).padding(horizontal=10.dp,vertical=6.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(6.dp)){
-  LiveDot(live)
-  Text(if(live)"LIVE" else if(connected)"NOT LIVE" else "OFFLINE",color=if(live)Pal.green else Pal.amber,style=MaterialTheme.typography.labelSmall,fontWeight=FontWeight.Bold)
- }
+@Composable
+private fun StatusChip(live: Boolean, connected: Boolean) {
+    val (label, color) = when {
+        live -> "Live" to Pal.green
+        connected -> "Connected · no live data" to Pal.amber
+        else -> "Offline" to Pal.muted
+    }
+    val shape = RoundedCornerShape(8.dp)
+    Row(
+        modifier = Modifier
+            .clip(shape)
+            .background(color.copy(alpha = .08f))
+            .border(1.dp, color.copy(alpha = .28f), shape)
+            .semantics(mergeDescendants = true) { liveRegion = LiveRegionMode.Polite }
+            .padding(horizontal = 8.dp, vertical = 5.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(6.dp)
+    ) {
+        LiveDot(live, color)
+        Text(label, color = color, style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold)
+    }
 }
 
-/** The title area, after the desktop header: an icon box, the page title and subtitle, and the connection status. It stays below the status bar. */
-@Composable private fun AppHeader(tab:Tab,live:Boolean,connected:Boolean,onRefresh:()->Unit){
- val on=LocalAnim.current
- var turns by remember{mutableStateOf(0f)}
- val spin by animateFloatAsState(turns,motion(on,tween(700,easing=FastOutSlowInEasing)),label="spin")
- val shape=RoundedCornerShape(16.dp)
- Row(Modifier.fillMaxWidth().windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top+WindowInsetsSides.Horizontal)).padding(horizontal=16.dp,vertical=12.dp),
-  verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(12.dp)){
-  Box(Modifier.size(48.dp).shadow(12.dp,shape,ambientColor=Pal.accent,spotColor=Pal.accent).clip(shape).background(Brush.verticalGradient(listOf(Pal.panelHi,Pal.panel))).border(1.dp,Pal.accent.copy(alpha=.6f),shape),contentAlignment=Alignment.Center){
-   AnimatedContent(targetState=tab.icon,transitionSpec={if(on)fadeIn(tween(200)) togetherWith fadeOut(tween(120)) else EnterTransition.None togetherWith ExitTransition.None},label="headerIcon"){icon->
-    Icon(icon,null,tint=Pal.accent)
-   }
-  }
-  AnimatedContent(targetState=tab,modifier=Modifier.weight(1f),transitionSpec={if(on)fadeIn(tween(220)) togetherWith fadeOut(tween(120)) else EnterTransition.None togetherWith ExitTransition.None},label="headerTitle"){t->
-   Column{
-    Text(t.title,color=Pal.text,style=MaterialTheme.typography.headlineSmall,fontWeight=FontWeight.Bold)
-    Info(t.subtitle)
-   }
-  }
-  StatusChip(live,connected)
-  IconButton(onClick={turns+=360f;onRefresh()}){Icon(Icons.Outlined.Refresh,"Refresh",tint=Pal.accent,modifier=Modifier.graphicsLayer{rotationZ=spin})}
- }
+@Composable
+private fun AppHeader(tab: Tab, live: Boolean, connected: Boolean, desktop: String, lastSync: String, approvals: Int, onRefresh: () -> Unit, onApprovals: () -> Unit) {
+    Column(Modifier.fillMaxWidth().background(Pal.bg)) {
+        Column(Modifier.windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal)).fillMaxWidth()) {
+            Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 8.dp, top = 4.dp, bottom = 2.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(9.dp)) {
+                Image(painterResource(R.mipmap.ic_launcher_foreground),contentDescription="phAIze logo",modifier=Modifier.size(34.dp))
+                Column(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(0.dp)) {
+                    Text("phAIze",color=Pal.text,fontWeight=FontWeight.Bold,style=MaterialTheme.typography.titleMedium)
+                    Text("Mobile Companion",color=Pal.muted,style=MaterialTheme.typography.labelSmall)
+                }
+                StatusChip(live, connected)
+                IconButton(onClick = onRefresh) { Icon(Icons.Outlined.Refresh, contentDescription = "Refresh", tint = Pal.accent) }
+            }
+            Row(Modifier.fillMaxWidth().padding(start=16.dp,end=12.dp,bottom=8.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(8.dp)) {
+                Column(Modifier.weight(1f)) {
+                    Text(tab.title,modifier=Modifier.semantics { heading() },color=Pal.text,style=MaterialTheme.typography.titleLarge,fontWeight=FontWeight.Bold)
+                    Text(tab.subtitle,color=Pal.accent,style=MaterialTheme.typography.labelSmall)
+                    Text(if(connected)"${desktop.ifBlank { "Desktop" }} · $lastSync" else "Desktop not connected",color=Pal.muted,style=MaterialTheme.typography.labelSmall,maxLines=1)
+                }
+                if (approvals > 0) {
+                    IconButton(onClick = onApprovals) {
+                        Box(contentAlignment=Alignment.TopEnd) {
+                            Icon(Icons.Outlined.Shield,contentDescription="Open $approvals pending approvals",tint=Pal.accent)
+                            Text(if(approvals>9)"9+" else approvals.toString(),color=Pal.bg,style=MaterialTheme.typography.labelSmall,fontWeight=FontWeight.Bold,modifier=Modifier.background(Pal.amber,RoundedCornerShape(10.dp)).padding(horizontal=4.dp))
+                        }
+                    }
+                }
+            }
+        }
+        HorizontalDivider(color = Pal.border)
+    }
 }
 
 @Composable private fun Screen(store:SecureConnectionStore,prefs:UiPrefs,incomingInvite:String){
@@ -125,13 +152,13 @@ class MainActivity:ComponentActivity(){
  val saved=remember{store.load()}
  var base by remember{mutableStateOf(saved?.first?:"")}
  var token by remember{mutableStateOf(saved?.second?:"")}
+ var lastSync by remember{mutableStateOf("Never")}
  var live by remember{mutableStateOf(false)}
  var connected by remember{mutableStateOf(false)}
  var snapshot by remember{mutableStateOf(emptySnapshot())}
- var tab by remember(incomingInvite){mutableStateOf(if(incomingInvite.startsWith("phaize://pair?"))Tab.More else Tab.Home)}
+ var tab by remember(incomingInvite){mutableStateOf(if(incomingInvite.startsWith("phaize://pair?"))Tab.Settings else if(saved!=null)Tab.Tasks else Tab.Overview)}
  var workView by remember{mutableStateOf("Tasks")}
- var securityView by remember{mutableStateOf("Approvals")}
- var moreView by remember(incomingInvite){mutableStateOf(if(incomingInvite.startsWith("phaize://pair?"))"Settings" else "Log")}
+ var moreView by remember(incomingInvite){mutableStateOf(if(incomingInvite.startsWith("phaize://pair?"))"Pairing" else "Settings")}
  var briefingPage by remember{mutableStateOf<ProjectBriefing?>(null)}
  var buildFeed by remember{mutableStateOf<BuildFeed?>(null)}
  var reviewPage by remember{mutableStateOf<ReviewPage?>(null)}
@@ -152,7 +179,13 @@ class MainActivity:ComponentActivity(){
  var agentPending by remember{mutableStateOf<Pair<Agent,String>?>(null)}
  var taskPending by remember{mutableStateOf<WorkTask?>(null)}
  suspend fun refresh(){
-  try{val new=api.snapshot(base,token);snapshot=new;connected=true;live=new.mode=="live";if(!live)notice="Desktop did not confirm a live session" else notice=null}
+  try{
+   val new=api.snapshot(base,token)
+   val changed=snapshot.roomId.isNotBlank()&&snapshot.roomId!=new.roomId
+   if(changed){openChat=null;chatMessages=emptyList();chatList=ChatList(false,emptyList());reviewPage=null;approvalPending=null;agentPending=null;taskPending=null}
+   snapshot=new;connected=true;live=new.mode=="live";lastSync=shortTime(java.time.Instant.now().toString())
+   notice=when{!live->"Desktop did not confirm live data";changed->"The desktop changed rooms. Previous selections were closed; review the new room before acting.";else->null}
+  }
   catch(e:Exception){live=false;connected=false;snapshot=snapshot.copy(agents=emptyList(),tasks=emptyList(),files=emptyList(),timeline=emptyList(),approvals=emptyList());notice="Local connection unavailable: "+(e.message?:"offline")}
  }
  /** Waits for the desktop to say what happened to a request this phone just made, and shows the answer. */
@@ -167,7 +200,10 @@ class MainActivity:ComponentActivity(){
   notice="Still waiting for the desktop to answer"
  }
  suspend fun refreshChats(){
-  try{chatList=api.chats(base,token);chatsSupported=true}
+  try{
+   chatList=api.chats(base,token);chatsSupported=true
+   if(openChat==null)openChat=chatList.chats.firstOrNull{it.id=="room"}?:chatList.chats.firstOrNull()
+  }
   catch(e:Exception){val m=e.message?:"";if(m.startsWith("HTTP 404")||m.startsWith("HTTP 503"))chatsSupported=false else notice="Chats unavailable: "+m.ifBlank{"offline"}}
  }
  suspend fun refreshChat(id:String){
@@ -180,78 +216,116 @@ class MainActivity:ComponentActivity(){
   while(base.isNotBlank()&&token.isNotBlank()&&api.lanFingerprint!=null){delay(8000);refresh()}
  }
  LaunchedEffect(connected){if(!connected){docs=DocsView(false,emptyList(),emptyList());chatList=ChatList(false,emptyList());chatMessages=emptyList();openChat=null}}
- LaunchedEffect(connected,tab,workView,openChat?.id){
-  if(connected&&tab==Tab.Work&&workView=="Chats"){
+ LaunchedEffect(connected,tab,workView,openChat?.id,snapshot.roomId){
+  if(connected&&tab==Tab.Chat){
    while(true){refreshChats();if(!chatsSupported)break;openChat?.let{refreshChat(it.id)};delay(if(openChat!=null)4000 else 6000)}
   }
  }
- LaunchedEffect(connected,tab){
-  if(connected&&tab==Tab.More&&moreView=="Log"){while(true){try{docs=api.docs(base,token)}catch(e:Exception){val m=e.message?:"";if(!m.startsWith("HTTP 404")&&!m.startsWith("HTTP 503"))notice="Log unavailable: "+m.ifBlank{"offline"}};delay(10000)}}
+ LaunchedEffect(connected,tab,moreView){
+  if(connected&&tab==Tab.Log){while(true){try{docs=api.docs(base,token)}catch(e:Exception){val m=e.message?:"";if(!m.startsWith("HTTP 404")&&!m.startsWith("HTTP 503"))notice="Log unavailable: "+m.ifBlank{"offline"}};delay(10000)}}
  }
- LaunchedEffect(connected,tab,workView,securityView,moreView){
+ LaunchedEffect(connected,tab,workView,moreView,snapshot.roomId){
   // Read-only extras. A desktop that does not serve one (404 or 503) simply shows that screen as unavailable, without a warning.
   suspend fun <T> tryLoad(load:suspend()->T):T?=try{extraBusy=true;load()}catch(e:Exception){val m=e.message?:"";if(!m.startsWith("HTTP 404")&&!m.startsWith("HTTP 503"))notice="Could not load this screen: "+m.ifBlank{"offline"};null}finally{extraBusy=false}
   if(connected){
-   if(tab==Tab.Work&&workView=="Reviews")reviewPage=tryLoad{api.reviews(base,token)}
-   if(tab==Tab.Work&&workView=="Briefing")briefingPage=tryLoad{api.briefing(base,token)}
-   if(tab==Tab.Work&&workView=="Builds")buildFeed=tryLoad{api.builds(base,token)}
-   if(tab==Tab.Security&&securityView=="Alerts")alertPage=tryLoad{api.alerts(base,token)}
-   if(tab==Tab.More&&moreView=="Errors")errorsPage=tryLoad{api.errors(base,token)}
-   if(tab==Tab.More&&moreView=="Tools")opsPage=tryLoad{api.operations(base,token)}
+   if(tab==Tab.Tasks&&workView=="Reviews")reviewPage=tryLoad{api.reviews(base,token)}
+   if(tab==Tab.Tasks&&(workView=="Briefing"||workView=="Projects"))briefingPage=tryLoad{api.briefing(base,token)}
+   if(tab==Tab.Tasks&&workView=="Builds")buildFeed=tryLoad{api.builds(base,token)}
+   if(tab==Tab.Log&&moreView=="Errors")errorsPage=tryLoad{api.errors(base,token)}
+   if(tab==Tab.Settings&&moreView=="Tools")opsPage=tryLoad{api.operations(base,token)}
   }
  }
  val shownMessages=if(connected&&chatsSupported)chatMessages else emptyList()
  val chatBanner=when{!connected->"Not connected. Pair with your PC in Settings to read chats.";!chatsSupported->"This desktop does not share chats with the phone yet.";else->null}
- val navItems=Tab.entries.map{NavItem(it.short,it.icon,if(it==Tab.Security&&live&&snapshot.approvalsAvailable)snapshot.approvals.size else 0)}
+ val displayedRoomId=snapshot.roomId
+ fun destination(value:String){
+  when(value){
+   "Overview"->tab=Tab.Overview
+   "Agents"->tab=Tab.Agents
+   "Chat","Chats"->tab=Tab.Chat
+   "Settings","Pairing"->{tab=Tab.Settings;moreView=if(value=="Pairing")"Pairing" else "Settings"}
+   "Log","Errors","Files","History","Changelog","Handoffs"->{tab=Tab.Log;moreView=value}
+   "Security","Approvals","Alerts"->{tab=Tab.Tasks;workView=if(value=="Alerts")"Alerts" else "Approvals"}
+   else->{tab=Tab.Tasks;workView=value}
+  }
+ }
+ val navItems=Tab.entries.map{NavItem(it.title,it.icon,if(it==Tab.Tasks&&live&&snapshot.approvalsAvailable)snapshot.approvals.size else 0)}
  Box(Modifier.fillMaxSize().phaizeBackground()){
-  Scaffold(containerColor=Color.Transparent,topBar={AppHeader(tab,live,connected){scope.launch{if(connected)refresh()}}},
+  Scaffold(containerColor=Color.Transparent,topBar={AppHeader(tab,live,connected,snapshot.host.name,lastSync,if(live&&snapshot.approvalsAvailable)snapshot.approvals.size else 0,{scope.launch{if(connected)refresh()}},{destination("Approvals")})},
    bottomBar={GlassNavBar(navItems,tab.ordinal){tab=Tab.entries[it]}}){padding->
    Column(Modifier.padding(padding).consumeWindowInsets(padding).imePadding()){
-    AnimatedVisibility(visible=notice!=null,enter=if(anim)fadeIn()+expandVertically() else EnterTransition.None,exit=if(anim)fadeOut()+shrinkVertically() else ExitTransition.None){
+    AnimatedVisibility(visible=notice!=null,enter=if(anim)fadeIn(tween(160)) else EnterTransition.None,exit=if(anim)fadeOut(tween(100)) else ExitTransition.None){
      Glass(Modifier.padding(horizontal=16.dp,vertical=4.dp)){
       Text(notice?:"",color=Pal.amber,style=MaterialTheme.typography.bodySmall)
       TextButton(onClick={notice=null}){Text("Dismiss",color=Pal.accent)}
      }
     }
     AnimatedContent(targetState=tab,modifier=Modifier.weight(1f),transitionSpec={
-     if(!anim)EnterTransition.None togetherWith ExitTransition.None
-     else{
-      val dir=if(targetState.ordinal>initialState.ordinal)1 else -1
-      (fadeIn(tween(260))+slideInHorizontally(tween(300,easing=FastOutSlowInEasing)){it/8*dir}) togetherWith (fadeOut(tween(140))+slideOutHorizontally(tween(260)){-it/10*dir})
-     }
+     val enter=if(anim)fadeIn(tween(160)) else EnterTransition.None
+     val exit=if(anim)fadeOut(tween(100)) else ExitTransition.None
+     (enter togetherWith exit).using(null)
     },label="tab"){t->
      when(t){
-      Tab.Home->Home(snapshot){go->when(go){Tab.Security->{tab=Tab.Security;securityView="Approvals"};Tab.More->{tab=Tab.More;moreView="Settings"};else->tab=go}}
-      Tab.Agents->Agents(snapshot,live&&snapshot.controlsAvailable){a,action->agentPending=a to action}
-      Tab.Work->Segments(listOf("Tasks","Chats","Briefing","Builds","Reviews","Goals"),workView,{workView=it}){
+      Tab.Overview->CompanionHome(snapshot,connected,lastSync,if(live&&snapshot.controlsAvailable)({agentPending=Agent("all","All shared agents","","",null,0,0,roomId=displayedRoomId) to "emergency_stop"}) else null,::destination)
+      Tab.Agents->CompanionAgents(snapshot,live&&snapshot.controlsAvailable){a,action->agentPending=a to action}
+      Tab.Tasks->Segments(listOf("Tasks","Queue","Approvals","Projects","Reviews","Builds","Goals"),workView,{workView=it}){
        when(workView){
-        "Chats"->ChatsPage(chatBanner,if(connected&&chatsSupported)chatList.chats else emptyList(),openChat,shownMessages,chatLoading,chatList.chats.filter{it.working}.map{it.id}.toSet(),
-          if(live&&snapshot.controlsAvailable){c,text->scope.launch{
-           val target=if(c.id=="room")"room" else snapshot.liveAgents.getOrNull((c.id.removePrefix("agent").toIntOrNull()?:0)-1)?.id
-           if(target.isNullOrBlank()){notice="That agent is not available to message"}
-           else try{follow(api.say(base,token,target,text))}catch(e:Exception){notice=e.message}
-          };Unit} else null,
-          {c->chatMessages=emptyList();openChat=c},{openChat=null})
+        "Overview"->CompanionWorkOverview(snapshot,briefingPage){destination(it)}
+        "Approvals"->Approvals(snapshot,live&&snapshot.approvalsAvailable){a,ok->approvalPending=a to ok}
+        "Alerts"->AlertsScreen(connected,extraBusy,alertPage,{workView="Approvals"})
+        "Projects"->BriefingScreen(connected,extraBusy,briefingPage,{workView="Projects"})
+        "Queue"->TasksPage(snapshot,null,queuedOnly=true)
+        "Tasks"->TasksPage(
+         snapshot,
+         if(live&&snapshot.controlsAvailable){task->taskPending=task}else null,
+         approvals=if(live&&snapshot.approvalsAvailable)snapshot.approvals else emptyList(),
+         onApproval={a,ok->approvalPending=a to ok},
+         onCreate={title,instructions,assignee,priority->scope.launch{
+          busy=true
+          try{follow(api.createTask(base,token,title,instructions,assignee,priority,snapshot.revision,deviceId,displayedRoomId))}
+          catch(e:Exception){notice=e.message}
+          finally{busy=false}
+         }}
+        )
         "Briefing"->BriefingScreen(connected,extraBusy,briefingPage,{workView="Briefing"})
         "Builds"->BuildMonitorScreen(connected,extraBusy,buildFeed,{workView="Builds"})
-        "Reviews"->if(live&&snapshot.controlsAvailable)CodeReviewScreen(true,extraBusy,reviewPage,{r,d->scope.launch{try{follow(api.reviewDecision(base,token,r.id,d,r.revision,deviceId))}catch(e:Exception){notice=e.message}};Unit})
+        "Reviews"->if(live&&snapshot.controlsAvailable)CodeReviewScreen(true,extraBusy,reviewPage,{r,d->scope.launch{try{follow(api.reviewDecision(base,token,r.id,d,r.revision,deviceId,r.roomId))}catch(e:Exception){notice=e.message}};Unit})
          else ControlsOff{CodeReviewScreen(false,extraBusy,reviewPage,{_,_->})}
-        "Goals"->if(live&&snapshot.controlsAvailable)GoalScreen(true,busy,{g,i,p->scope.launch{try{follow(api.createGoal(base,token,g,i,p,snapshot.revision,deviceId))}catch(e:Exception){notice=e.message}};Unit})
+        "Goals"->if(live&&snapshot.controlsAvailable)key(displayedRoomId){GoalScreen(true,busy,{g,i,p->scope.launch{try{follow(api.createGoal(base,token,g,i,p,snapshot.revision,deviceId,displayedRoomId))}catch(e:Exception){notice=e.message}};Unit})}
          else ControlsOff{GoalScreen(false,false,{_,_,_->})}
         else->TasksPage(snapshot,if(live&&snapshot.controlsAvailable){task->taskPending=task} else null)
        }
       }
-      Tab.Security->Segments(listOf("Approvals","Alerts"),securityView,{securityView=it}){
-       when(securityView){
-        "Alerts"->AlertsScreen(connected,extraBusy,alertPage,{securityView="Approvals"})
-        else->Approvals(snapshot,live&&snapshot.approvalsAvailable){a,ok->approvalPending=a to ok}
+      Tab.Chat->ChatsPage(
+       banner=chatBanner,
+       chats=if(connected&&chatsSupported)chatList.chats else emptyList(),
+       open=openChat,
+       messages=shownMessages,
+       loading=chatLoading,
+       workingIds=chatList.chats.filter{it.working}.map{it.id}.toSet(),
+       approvals=if(live&&snapshot.approvalsAvailable)snapshot.approvals else emptyList(),
+       onApproval={a,ok->approvalPending=a to ok},
+       onSend=if(live&&snapshot.controlsAvailable){c,text->scope.launch{
+        val target=if(c.id=="room")"room" else snapshot.liveAgents.getOrNull((c.id.removePrefix("agent").toIntOrNull()?:0)-1)?.id
+        if(target.isNullOrBlank()){notice="That agent is not available to message"}
+        else try{follow(api.say(base,token,target,text,c.roomId))}catch(e:Exception){notice=e.message}
+       };Unit} else null,
+       onOpen={c->chatMessages=emptyList();openChat=c},
+       onBack={openChat=null}
+      )
+      Tab.Log->Column{
+       if(moreView!="Log")TextButton(onClick={moreView="Log"}){Text("Back to Log")}
+       when(moreView){
+        "Files"->Files(snapshot)
+        "Errors"->LogCenterScreen(snapshot,connected,errorsPage,extraBusy)
+        else->LogPage(snapshot,docs,{Files(it)},{History(it)})
        }
       }
-      Tab.More->Segments(listOf("Log","Errors","Tools","Settings"),moreView,{moreView=it}){
+      Tab.Settings->Column{
+       if(moreView=="Tools")TextButton(onClick={moreView="Settings"}){Text("Back to Settings")}
+       androidx.activity.compose.BackHandler(enabled=moreView=="Tools"){moreView="Settings"}
        when(moreView){
-        "Errors"->LogCenterScreen(snapshot,connected,errorsPage,extraBusy)
-        "Tools"->ControlsOff{OperationsScreen(false,extraBusy,opsPage,snapshot.agents,{moreView="Tools"},{_,_->})}
-        "Settings"->SettingsPage(prefs,pairingLink,{pairingLink=it},live,busy,{
+        "Settings","Pairing"->SettingsPage(prefs,pairingLink,{pairingLink=it},live,busy,{
         scope.launch{
          busy=true
          try{
@@ -260,8 +334,8 @@ class MainActivity:ComponentActivity(){
           val state=api.snapshot(invite.base,bearer)
           require(state.mode=="live"){"Desktop did not report live monitoring"}
           store.save(invite.base,bearer,invite.fingerprint)
-          base=invite.base;token=bearer;snapshot=state;connected=true;live=true
-          notice="Paired over local Wi-Fi (read-only)";tab=Tab.Home
+          base=invite.base;token=bearer;snapshot=state;connected=true;live=true;lastSync=shortTime(java.time.Instant.now().toString())
+          notice="Paired over local Wi-Fi (read-only)";tab=Tab.Tasks
           pairingLink=""
          }catch(e:Exception){live=false;connected=false;notice="Pairing failed: "+(e.message?:"unknown")}
          finally{busy=false}
@@ -271,7 +345,12 @@ class MainActivity:ComponentActivity(){
         snapshot=emptySnapshot();openChat=null
         notice="Phone disconnected. Revoke it on the Windows desktop to invalidate its access."
        })
-        else->LogPage(snapshot,docs,{Files(it)},{History(it)})
+        "Overview"->CompanionMore(snapshot,connected,::destination)
+        "Log"->destination("Log")
+        "Files"->destination("Files")
+        "Errors"->destination("Errors")
+        "Tools"->ControlsOff{OperationsScreen(false,extraBusy,opsPage,snapshot.agents,{moreView="Tools"},{_,_->})}
+        else->CompanionMore(snapshot,connected,::destination)
        }
       }
      }
@@ -283,7 +362,7 @@ class MainActivity:ComponentActivity(){
   val task=taskPending!!
   AlertDialog(onDismissRequest={taskPending=null},containerColor=Pal.panelHi,titleContentColor=Pal.text,textContentColor=Pal.muted,
    title={Text("Cancel this task?")},text={Text(task.title)},
-   confirmButton={Button(onClick={taskPending=null;scope.launch{busy=true;try{follow(api.cancelTask(base,token,task.id))}catch(e:Exception){notice=e.message};busy=false}},enabled=!busy){Text("Cancel task")}},
+   confirmButton={Button(onClick={taskPending=null;scope.launch{busy=true;try{follow(api.cancelTask(base,token,task.id,task.roomId))}catch(e:Exception){notice=e.message};busy=false}},enabled=!busy){Text("Cancel task")}},
    dismissButton={TextButton(onClick={taskPending=null}){Text("Keep it",color=Pal.accent)}})
  }
  if(approvalPending!=null){
@@ -331,13 +410,13 @@ class MainActivity:ComponentActivity(){
 }
 
 @Composable private fun Home(s:Snapshot,go:(Tab)->Unit)=ListPage{
- if(s.mode!="live")item{Glass(Modifier.enter(0)){Text("Not paired yet",color=Pal.text,fontWeight=FontWeight.Bold);Info("Pair this phone with your PC over Wi-Fi to see your agents, files and activity.");Button(onClick={go(Tab.More)}){Text("Pair with your PC")}}}
+ if(s.mode!="live")item{Glass(Modifier.enter(0)){Text("Not paired yet",color=Pal.text,fontWeight=FontWeight.Bold);Info("Pair this phone with your PC over Wi-Fi to see your agents, files and activity.");Button(onClick={go(Tab.Settings)}){Text("Pair with your PC")}}}
  item{Glass(Modifier.enter(0)){Text(s.host.name,color=Pal.text,fontWeight=FontWeight.Bold);Info("Monitoring ${s.host.monitoring} • Containment ${s.host.containment}");Info(if(s.mode=="live")"Resource metrics not yet connected" else "Pair this phone with your PC to see live data.")}}
  item{Row(Modifier.enter(1),horizontalArrangement=Arrangement.spacedBy(10.dp)){
   StatCard(Modifier.weight(1f),s.agents.count{it.status!="idle"},"Active agents",Pal.accent)
   StatCard(Modifier.weight(1f),if(s.approvalsAvailable)s.approvals.size else null,"Approvals",Pal.amber)
  }}
- item{TextButton(onClick={go(Tab.Security)},modifier=Modifier.enter(2)){Text(if(s.approvalsAvailable)"Open pending approvals" else "Approvals unavailable until native integration",color=Pal.accent)}}
+ item{TextButton(onClick={go(Tab.Tasks)},modifier=Modifier.enter(2)){Text(if(s.approvalsAvailable)"Open pending approvals" else "Approvals unavailable until native integration",color=Pal.accent)}}
  itemsIndexed(s.tasks){i,t->
   val on=LocalAnim.current
   val progress by animateFloatAsState(t.progress.coerceIn(0,100)/100f,motion(on,tween(900,easing=FastOutSlowInEasing)),label="progress")
@@ -393,10 +472,30 @@ class MainActivity:ComponentActivity(){
   itemsIndexed(s.files.filter{(filter=="All"||it.action==filter)&&(it.path.contains(q,true)||it.agentId.contains(q,true))}){i,f->Glass(Modifier.enter(i)){Tag(f.action);Text(f.path,color=Pal.text,fontWeight=FontWeight.Medium);Info("${f.agentId} • ${f.timestamp} • ${f.risk}")}}
  }
 }
+private data class MobileLogItem(val id:String,val category:String,val title:String,val detail:String,val timestamp:String,val actor:String)
+
 @Composable private fun History(s:Snapshot){
  var q by remember{mutableStateOf("")}
- ListPage{
-  item{OutlinedTextField(q,{q=it},modifier=Modifier.fillMaxWidth(),singleLine=true,label={Text("Search events")},colors=fieldColors())}
-  itemsIndexed(s.timeline.filter{it.title.contains(q,true)||it.detail.contains(q,true)||it.type.contains(q,true)}){i,e->Glass(Modifier.enter(i)){Tag(e.type);Text(e.title,color=Pal.text,fontWeight=FontWeight.Bold);Info(e.detail);Info("${e.timestamp} • ${e.agentId?:"System"}")}}
+ var filter by remember{mutableStateOf("All")}
+ var selected by remember{mutableStateOf<MobileLogItem?>(null)}
+ val records=remember(s.timeline,s.files){
+  buildList{
+   s.timeline.forEach{event->
+    val words=(event.type+" "+event.title+" "+event.detail).lowercase()
+    val category=when{listOf("permission","approval","security","blocked","alert").any(words::contains)->"Security";listOf("task","goal","plan").any(words::contains)->"Tasks";listOf("agent","session","chat").any(words::contains)->"Agents";else->"All"}
+    add(MobileLogItem(event.id,category,event.title,event.detail,event.timestamp,event.agentId?:"System"))
+   }
+   s.files.forEach{file->add(MobileLogItem(file.id,"Files",file.path,"${file.action} · ${file.risk}",file.timestamp,file.agentId))}
+  }.sortedByDescending{it.timestamp}
  }
+ ListPage{
+  item{OutlinedTextField(q,{q=it},modifier=Modifier.fillMaxWidth(),singleLine=true,label={Text("Search logs…")},colors=fieldColors())}
+  item{Row(Modifier.horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(6.dp)){listOf("All","Security","Files","Tasks","Agents").forEach{value->FilterChip(selected=filter==value,onClick={filter=value},label={Text(value)})}}}
+  val shown=records.filter{(filter=="All"||it.category==filter)&&(q.isBlank()||"${it.title} ${it.detail} ${it.actor} ${it.category}".contains(q,true))}
+  if(shown.isEmpty())item{Info(if(s.mode!="live")"Connect to a desktop to see recorded activity." else "No events match this filter.")}
+  itemsIndexed(shown,key={index,item->"${item.id}:$index"}){index,item->Glass(Modifier.enter(index).clickable{selected=item}){
+   Row(horizontalArrangement=Arrangement.spacedBy(12.dp),verticalAlignment=Alignment.CenterVertically){Column(Modifier.weight(1f)){Tag(item.category);Text(item.actor,color=Pal.text,fontWeight=FontWeight.SemiBold);Text(item.title,color=Pal.muted,style=MaterialTheme.typography.bodySmall);Info(shortTime(item.timestamp))};Icon(Icons.Outlined.ChevronRight,null,tint=Pal.accent)}
+  }}
+ }
+ selected?.let{item->AlertDialog(onDismissRequest={selected=null},title={Text(item.title)},text={Column(verticalArrangement=Arrangement.spacedBy(8.dp)){Tag(item.category);Info("${item.actor} · ${item.timestamp}");Text(item.detail,color=Pal.text)}} ,confirmButton={TextButton(onClick={selected=null}){Text("Close")}})}
 }

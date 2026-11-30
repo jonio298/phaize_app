@@ -1,5 +1,7 @@
 package com.phaize.companion
 
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.clickable
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
@@ -20,6 +22,10 @@ import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -65,10 +71,45 @@ private val needsYou=setOf("blocked","failed","review","revision")
 }
 
 /** The task list, read only: stage, who has it, how far along, and why it is stuck when it is. */
-@Composable fun TasksPage(s:Snapshot,onCancel:((WorkTask)->Unit)?=null){
+@Composable fun TasksPage(
+ s:Snapshot,
+ onCancel:((WorkTask)->Unit)?=null,
+ queuedOnly:Boolean=false,
+ approvals:List<Approval> = emptyList(),
+ onApproval:((Approval,Boolean)->Unit)?=null,
+ onCreate:((String,String,String?,String)->Unit)?=null
+){
+ var selected by remember(s.roomId){mutableStateOf<String?>(null)}
+ var showCreate by remember{mutableStateOf(false)}
+ var title by remember(s.roomId){mutableStateOf("")}
+ var instructions by remember(s.roomId){mutableStateOf("")}
+ var assignee by remember(s.roomId){mutableStateOf<String?>(null)}
+ var priority by remember{mutableStateOf("normal")}
+ if(selected!=null){
+  BackHandler{selected=null}
+  val task=s.tasks.find{it.id==selected}
+  if(task!=null)CompanionTaskDetail(task,s,{selected=null},onCancel)
+  else Column(Modifier.padding(16.dp)){androidx.compose.material3.TextButton(onClick={selected=null}){Text("Back to tasks")};Info("This task is no longer available.")}
+  return
+ }
  var filter by remember{mutableStateOf("All")}
- val shown=s.tasks.filter{when(filter){"Active"->it.status=="in_progress"||it.status=="pending";"Needs you"->it.status in needsYou;"Done"->it.status=="completed";else->true}}
+ val shown=s.tasks.filter{(!queuedOnly||it.status=="pending"||it.status=="queued")}.filter{when(filter){"Active"->it.status=="in_progress"||it.status=="pending";"Needs you"->it.status in needsYou;"Done"->it.status=="completed";else->true}}
  LazyColumn(Modifier.fillMaxSize(),contentPadding=PaddingValues(16.dp),verticalArrangement=Arrangement.spacedBy(11.dp)){
+  if(!queuedOnly&&onCreate!=null)item{Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.SpaceBetween){Text("Tasks & permissions",color=Pal.text,style=MaterialTheme.typography.titleMedium,fontWeight=FontWeight.Bold);Button(onClick={showCreate=true},enabled=s.mode=="live"&&s.controlsAvailable&&s.tasksAvailable){Text("+ New Task")}}}
+  if(!queuedOnly&&onCreate!=null&&(!s.controlsAvailable||!s.tasksAvailable))item{Info("New Task is unavailable until the connected desktop shares tasks and authorizes phone controls.")}
+  if(approvals.isNotEmpty()){
+   item{Text("Action Required",color=Pal.amber,style=MaterialTheme.typography.titleSmall,fontWeight=FontWeight.Bold)}
+   itemsIndexed(approvals,key={_,a->"approval-${a.roomId}-${a.id}"}){_,a->Glass{
+    Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween,verticalAlignment=Alignment.CenterVertically){Column(Modifier.weight(1f)){Text("Permission Request",color=Pal.amber,style=MaterialTheme.typography.labelSmall,fontWeight=FontWeight.Bold);Text(a.title,color=Pal.text,fontWeight=FontWeight.SemiBold)};Info(shortTime(a.expiresAt))}
+    Text(a.detail,color=Pal.muted,style=MaterialTheme.typography.bodySmall)
+    Text(a.resource,color=Pal.accent,style=MaterialTheme.typography.bodySmall)
+    Info("${a.agentId} · ${a.type} · ${a.risk}")
+    if(onApproval!=null)Row(horizontalArrangement=Arrangement.spacedBy(8.dp)){
+     androidx.compose.material3.OutlinedButton(onClick={onApproval(a,false)},modifier=Modifier.weight(1f)){Text("Deny")}
+     Button(onClick={onApproval(a,true)},modifier=Modifier.weight(1f)){Text("Approve Once")}
+    }
+   }}
+  }
   if(!s.tasksAvailable)item{Glass(Modifier.enter(0)){Text("No tasks shared",color=Pal.text,fontWeight=FontWeight.Bold);Info("Pair with your PC and turn on Share tasks under Settings > Mobile & Network on the desktop.")}}
   else{
    item{Chips(listOf("All","Active","Needs you","Done"),filter){filter=it}}
@@ -77,7 +118,7 @@ private val needsYou=setOf("blocked","failed","review","revision")
   itemsIndexed(shown,key={_,t->t.id}){i,t->
    val on=LocalAnim.current
    val progress by animateFloatAsState(t.progress.coerceIn(0,100)/100f,motion(on,tween(800,easing=FastOutSlowInEasing)),label="taskProgress")
-   Glass(Modifier.enter(i)){
+   Glass(Modifier.enter(i).clickable{selected=t.id}){
     Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween,verticalAlignment=Alignment.CenterVertically){
      Text(t.title,color=Pal.text,fontWeight=FontWeight.Bold,modifier=Modifier.weight(1f).padding(end=8.dp))
      Tag(taskLabel(t.status),taskColour(t.status))
@@ -89,6 +130,26 @@ private val needsYou=setOf("blocked","failed","review","revision")
    }
   }
  }
+ if(showCreate&&onCreate!=null)AlertDialog(
+  onDismissRequest={showCreate=false},
+  title={Text("New Task")},
+  text={Column(verticalArrangement=Arrangement.spacedBy(10.dp)){
+   OutlinedTextField(title,{title=it.take(160)},label={Text("Task title")},modifier=Modifier.fillMaxWidth(),singleLine=true)
+   OutlinedTextField(instructions,{instructions=it.take(4000)},label={Text("Instructions")},modifier=Modifier.fillMaxWidth(),minLines=3,maxLines=6)
+   Text("Assign to",color=Pal.text,fontWeight=FontWeight.SemiBold)
+   Row(Modifier.horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(6.dp)){
+    FilterChip(selected=assignee==null,onClick={assignee=null},label={Text("Auto")})
+    s.agents.forEach{agent->FilterChip(selected=assignee==agent.id,onClick={assignee=agent.id},label={Text(agent.name)})}
+   }
+   Text("Priority",color=Pal.text,fontWeight=FontWeight.SemiBold)
+   Row(Modifier.horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(6.dp)){
+    listOf("low","normal","high").forEach{p->FilterChip(selected=priority==p,onClick={priority=p},label={Text(p.replaceFirstChar{it.uppercase()})})}
+   }
+   Info("The desktop checks workspace scope, permissions and scheduling before accepting the task.")
+  }},
+  confirmButton={Button(onClick={onCreate(title.trim(),instructions,assignee,priority);showCreate=false;title="";instructions=""},enabled=title.trim().length>=3){Text("Submit Task")}},
+  dismissButton={TextButton(onClick={showCreate=false}){Text("Cancel")}}
+ )
 }
 
 /** The log: files touched, the event timeline, the changelog and the handoffs between agents. */

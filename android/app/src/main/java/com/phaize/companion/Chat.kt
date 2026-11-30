@@ -21,6 +21,7 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
@@ -37,9 +38,11 @@ import androidx.compose.material.icons.outlined.ChevronRight
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Button
+import androidx.compose.material.icons.outlined.Shield
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
+import androidx.compose.material3.FilterChip
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -139,7 +142,7 @@ private fun agentColour(agentId:String):Color=when(agentId){"codex"->Color(0xFF7
  }
 }
 
-@Composable private fun Conversation(chat:ChatSummary,messages:List<ChatMessage>,loading:Boolean,working:Boolean,onSend:((String)->Unit)?,onBack:()->Unit){
+@Composable private fun Conversation(chat:ChatSummary,chats:List<ChatSummary>,messages:List<ChatMessage>,loading:Boolean,working:Boolean,approvals:List<Approval>,onApproval:((Approval,Boolean)->Unit)?,onSend:((String)->Unit)?,onSelect:(ChatSummary)->Unit,onBack:()->Unit){
  BackHandler(onBack=onBack)
  val state=rememberLazyListState()
  LaunchedEffect(messages.size){if(messages.isNotEmpty())state.animateScrollToItem(messages.size)}
@@ -151,6 +154,19 @@ private fun agentColour(agentId:String):Color=when(agentId){"codex"->Color(0xFF7
     Text(chat.title,color=Pal.text,fontWeight=FontWeight.SemiBold,maxLines=1,overflow=TextOverflow.Ellipsis)
     Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(6.dp)){if(working){LiveDot(true);Text("Working now",color=Pal.green,style=MaterialTheme.typography.labelSmall,fontWeight=FontWeight.Bold)}else Info(if(loading)"Updating…" else "Read only")}
    }
+  }
+  Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal=12.dp,vertical=4.dp),horizontalArrangement=Arrangement.spacedBy(6.dp)){
+   chats.forEach{item->FilterChip(selected=item.id==chat.id,onClick={onSelect(item)},label={Text(item.title,maxLines=1)})}
+  }
+  if(chat.id=="room"&&approvals.isNotEmpty())LazyColumn(Modifier.fillMaxWidth().heightIn(max=188.dp),contentPadding=PaddingValues(horizontal=12.dp),verticalArrangement=Arrangement.spacedBy(8.dp)){
+   itemsIndexed(approvals,key={_,a->"chat-approval-${a.roomId}-${a.id}"}){_,a->Glass{
+    Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(7.dp)){Icon(Icons.Outlined.Shield,null,tint=Pal.amber,modifier=Modifier.size(20.dp));Text("Permission Request",color=Pal.amber,fontWeight=FontWeight.Bold);Info("${a.agentId} · ${a.risk}")}
+    Text(a.title,color=Pal.text,fontWeight=FontWeight.SemiBold);Text(a.resource,color=Pal.accent,style=MaterialTheme.typography.bodySmall);Info(a.detail)
+    if(onApproval!=null)Row(horizontalArrangement=Arrangement.spacedBy(8.dp)){
+     androidx.compose.material3.OutlinedButton(onClick={onApproval(a,false)},modifier=Modifier.weight(1f)){Text("Deny")}
+     Button(onClick={onApproval(a,true)},modifier=Modifier.weight(1f)){Text("Approve Once")}
+    }
+   }}
   }
   LazyColumn(Modifier.weight(1f).fillMaxWidth(),state=state,contentPadding=PaddingValues(16.dp),verticalArrangement=Arrangement.spacedBy(12.dp)){
    itemsIndexed(messages,key={i,m->m.id.ifBlank{"i$i"}+i}){i,m->Bubble(i-(messages.size-8).coerceAtLeast(0),m)}
@@ -167,14 +183,14 @@ private fun agentColour(agentId:String):Color=when(agentId){"codex"->Color(0xFF7
 }
 
 /** The chats tab: a list of conversations, then a read-only conversation view that slides in. */
-@Composable fun ChatsPage(banner:String?,chats:List<ChatSummary>,open:ChatSummary?,messages:List<ChatMessage>,loading:Boolean,workingIds:Set<String>,onSend:((ChatSummary,String)->Unit)?,onOpen:(ChatSummary)->Unit,onBack:()->Unit){
+@Composable fun ChatsPage(banner:String?,chats:List<ChatSummary>,open:ChatSummary?,messages:List<ChatMessage>,loading:Boolean,workingIds:Set<String>,approvals:List<Approval> = emptyList(),onApproval:((Approval,Boolean)->Unit)?=null,onSend:((ChatSummary,String)->Unit)?,onOpen:(ChatSummary)->Unit,onBack:()->Unit){
  val on=LocalAnim.current
  AnimatedContent(targetState=open,transitionSpec={
   if(!on)EnterTransition.None togetherWith ExitTransition.None
   else if(targetState!=null)(fadeIn(tween(240))+slideInHorizontally(tween(300,easing=FastOutSlowInEasing)){it/6}) togetherWith (fadeOut(tween(140))+slideOutHorizontally(tween(260)){-it/8})
   else (fadeIn(tween(240))+slideInHorizontally(tween(300,easing=FastOutSlowInEasing)){-it/6}) togetherWith (fadeOut(tween(140))+slideOutHorizontally(tween(260)){it/8})
  },label="chat"){current->
-  if(current!=null)Conversation(current,messages,loading,current.id in workingIds,if(onSend==null)null else {text->onSend(current,text)},onBack)
+  if(current!=null)Conversation(current,chats,messages,loading,current.id in workingIds,approvals,onApproval,if(onSend==null)null else {text->onSend(current,text)},onOpen,onBack)
   else LazyColumn(Modifier.fillMaxSize(),contentPadding=PaddingValues(16.dp),verticalArrangement=Arrangement.spacedBy(11.dp)){
    if(banner!=null)item{Glass(Modifier.enter(0)){Text(banner,color=Pal.amber,style=MaterialTheme.typography.bodySmall)}}
    if(chats.isEmpty())item{Info("No conversations to show.")}

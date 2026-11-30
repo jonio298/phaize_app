@@ -1,49 +1,37 @@
 # PhAize Android Companion
 
-A phone-first Android companion and local-first Node.js gateway for PhAize desktop. This repository was initialized from an empty `jonio298/phaize_app` repository.
+This repository (`jonio298/phaize_app`) contains the Android app and the Node.js gateway. The separate Windows desktop repository (`jonio298/phaize`) owns native data, authorization and enforcement.
 
-## Implemented
+## What you can run today
 
-- Android Jetpack Compose: five-tab **Home / Agents / Work / Security / More** layout; Work includes Tasks, Goal Delegation, Agent Chat, Code Reviews; Security includes Approvals and Alerts; More includes Files, Logs, Settings.
-- Search and filtering for agent, file and event activity.
-- Approve once / deny confirmations; native-gated start, pause, resume and emergency-stop requests.
-- Per-agent Read/Write/Delete policy editor with strict safe defaults (no mobile auto-allow writes/deletes).
-- Task drafting with assignment/priority, read-only workspace browsing by opaque directory ID, and searchable error diagnostics.
-- Goal delegation requests via native coordinator; per-agent chat transcript and send; diff review with explicit decisions; native alerts feed.
-- Opt-in Android high/critical security notifications while the app is active/polling; generic lock-screen content for privacy. **Background FCM push not implemented.**
-- Android Keystore-backed encrypted saved gateway token.
-- Local gateway authenticated with bearer token, limited JSON body, rate limits, request IDs, idempotency and revision checking.
-- Demo adapter, optional desktop-bridge adapter, bounded event polling endpoint.
-- **Project briefing:** evidence-based, read-only "since you were away" view of completed work, blockers, decisions and file counts (requires native desktop support).
-- **Build and CI center:** trusted, read-only workflow status and GitHub run links (requires native desktop support).
-- CI definitions for Node gateway tests and Android debug build.
+| Workflow | Available scope |
+| --- | --- |
+| Standalone gateway demo | An authenticated API serves sample agents, tasks, file activity, timeline events and read-only conversations. Approve once and deny update in-memory fixtures and add demo timeline events. Restarting the gateway resets the demo. Agent controls, policy changes, task creation, goal delegation, chat sends, review decisions and operations actions are disabled. |
+| Documented read-only desktop bridge | The companion gateway can forward a live snapshot from the Windows loopback bridge. The [integration guide](docs/LIVE_DESKTOP_INTEGRATION.md) describes observed sessions and bounded, redacted file and event activity. Approvals, agent controls and task authority are unavailable on this path. A live snapshot does not attest monitoring or MXC enforcement. The companion tests use a simulated bridge. |
+| Android direct Wi-Fi pairing | The six Style 2 destinations are Overview, Tasks, Agents, Chat, Log and Settings. The bottom bar is icon-only; tapping or dragging shows the page title. Pairing uses the desktop invitation and pinned HTTPS. The Chat screen reads the same shared Agents Coop room and can submit owner messages through the desktop's room-scoped mobile request queue. Task and approval actions require desktop sharing, phone-control authorization and current room validation. See [local Wi-Fi setup](docs/LOCAL_WIFI_CONNECTION.md). |
 
-## Important: what is NOT completed
+Tasks opens after pairing. The Tasks screen includes the pending approval cards and New Task form; chat session selection and inline room approvals share the desktop's published state. Logs combine the desktop event timeline and file events with search and category filters. The APK remains a debug build. Visual acceptance on a real phone, accessibility/font scaling, reconnect and end-to-end desktop task/chat/approval outcomes still need live verification. Stop All Agents is intentionally unavailable because this phone API cannot stop OS processes or report per-agent termination results.
 
-The real PhAize desktop IPC bridge is **not implemented in this repository**. The desktop must provide `/mobile/v1/snapshot`, `/mobile/v1/approvals/decisions`, `/mobile/v1/agent-control`, `/mobile/v1/agent-permissions`, `/mobile/v1/tasks`, `/mobile/v1/files/browse`, `/mobile/v1/errors`, `/mobile/v1/agents/:agentId/chat`, `/mobile/v1/agent-chat`, `/mobile/v1/goals`, `/mobile/v1/reviews`, `/mobile/v1/reviews/decision` and `/mobile/v1/alerts` through a loopback-only authenticated service. All remote actions must be checked by PhAize native enforcement, including MXC, leases, revisions, expiration, scope and device authorization.
+## Run the gateway demo
 
-CI produces a debug APK artifact when Android compilation succeeds; no production-signed APK, FCM push delivery, biometric approval enforcement, QR pairing, live WebSocket transport, or Vercel deployment is included. The app uses polling. Nothing is publicly deployed. Do not treat demo approvals as real.
+From the companion repository root in PowerShell, with Node.js 20 or later:
 
-## Local development
-
-Gateway:
-```bash
-cd gateway
+```powershell
+Set-Location gateway
 npm test
-PHAIZE_DEMO=1 PHAIZE_MOBILE_TOKEN="replace-with-a-long-random-secret" npm start
+$env:PHAIZE_DEMO = "1"
+$env:PHAIZE_HOST = "127.0.0.1"
+$env:PHAIZE_PORT = "8787"
+$env:PHAIZE_MOBILE_TOKEN = (New-Guid).Guid + (New-Guid).Guid
+node src/server.mjs
 ```
-Gateway listens on 127.0.0.1:8787 by default.
 
-Android: open the `android/` directory in Android Studio, sync Gradle, and run the `app` module. Enter an authenticated **HTTPS** gateway address under Settings. For testing across devices, put a private HTTPS/Tailscale proxy in front of the loopback gateway. No cleartext network connection is permitted by the Android manifest.
+From another terminal, request `GET http://127.0.0.1:8787/v1/snapshot` with an `Authorization: Bearer <demo token>` header. Expect HTTP 200 and `mode: demo`. Use synthetic data and a disposable demo token. The gateway's approval decisions affect fixtures only.
 
-## Production security
+For Android development, open `android/` in Android Studio and run the `app` module. CI runs gateway tests and a demo startup smoke check. The Android job runs debug unit tests and assembles a debug APK before uploading it. Check the CI run for the revision you intend to install.
 
-- Never expose port 8787 directly to the internet.
-- Never make Vercel an approval authority. A relay must forward signed/authenticated requests to the host for native validation.
-- Never return arbitrary file contents from event endpoints. Apply redaction and project scope filters at the desktop.
-- Use device-scoped, revocable credentials and pairing before production release (current shared bearer is development-only).
-- Store audit entries and idempotency state durably on the desktop before supporting critical remote approvals.
-- Mobile emergency stop must fail closed if desktop monitoring / enforcement is unavailable.
-- Do not send secrets or project content in push notification payloads.
+## Release scope
 
-See `docs/DESKTOP_BRIDGE_CONTRACT.md`, `docs/NEXT_PHASES.md`, and `docs/SECURITY.md`.
+The [roadmap](docs/NEXT_PHASES.md) defines separate exit checks for a polished demo and read-only live desktop readiness. Production actions require native enforcement, device authorization, durable audit and end-to-end security evidence. Production signing, biometric approval enforcement, background FCM push, live streaming and a hosted relay remain release work.
+
+Keep development bridge and gateway listeners on loopback. Keep credentials distinct and keep project content and secrets out of notification payloads. Android stores the saved development connection credential with Keystore-backed encryption. See [security notes](docs/SECURITY.md).
