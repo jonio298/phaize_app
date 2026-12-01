@@ -501,6 +501,7 @@ private data class MobileLogItem(val id:String,val category:String,val title:Str
     add(MobileLogItem(event.id,category,event.title,event.detail,event.timestamp,event.agentId?:"System"))
    }
    s.files.forEach{file->add(MobileLogItem(file.id,"Files",file.path,"${file.action} · ${file.risk}",file.timestamp,file.agentId))}
+   s.events.forEach{e->add(MobileLogItem(e.id,if(e.severity=="error"||e.severity=="warning")"Security" else "Tasks",e.summary,e.taskId?.let{"Task $it"}?:"",e.at,"PhAize"))}
   }.sortedByDescending{it.timestamp}
  }
  ListPage{
@@ -508,9 +509,22 @@ private data class MobileLogItem(val id:String,val category:String,val title:Str
   item{Row(Modifier.horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(6.dp)){listOf("All","Security","Files","Tasks","Agents").forEach{value->FilterChip(selected=filter==value,onClick={filter=value},label={Text(value)})}}}
   val shown=records.filter{(filter=="All"||it.category==filter)&&(q.isBlank()||"${it.title} ${it.detail} ${it.actor} ${it.category}".contains(q,true))}
   if(shown.isEmpty())item{Info(if(s.mode!="live")"Connect to a desktop to see recorded activity." else "No events match this filter.")}
-  itemsIndexed(shown,key={index,item->"${item.id}:$index"}){index,item->Glass(Modifier.enter(index).clickable{selected=item}){
-   Row(horizontalArrangement=Arrangement.spacedBy(12.dp),verticalAlignment=Alignment.CenterVertically){Column(Modifier.weight(1f)){Tag(item.category);Text(item.actor,color=Pal.text,fontWeight=FontWeight.SemiBold);Text(item.title,color=Pal.muted,style=MaterialTheme.typography.bodySmall);Info(shortTime(item.timestamp))};Icon(Icons.Outlined.ChevronRight,null,tint=Pal.accent)}
-  }}
+  itemsIndexed(shown,key={index,item->"${item.id}:$index"}){index,item->
+   val words=(item.title+" "+item.detail).lowercase()
+   val (icon,tint)=when{
+    listOf("denied","blocked","fail","error").any(words::contains)->Icons.Outlined.Cancel to Pal.red
+    listOf("complete","done","passed","approved").any(words::contains)->Icons.Outlined.CheckCircle to Pal.green
+    item.category=="Security"->Icons.Outlined.Shield to Pal.amber
+    item.category=="Files"->Icons.Outlined.Description to Pal.accent
+    else->Icons.Outlined.Bolt to Pal.accent
+   }
+   Row(Modifier.enter(index).fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(Pal.panel).border(1.dp,Pal.border,RoundedCornerShape(14.dp)).clickable{selected=item}.padding(12.dp),
+    horizontalArrangement=Arrangement.spacedBy(12.dp),verticalAlignment=Alignment.CenterVertically){
+    Box(Modifier.size(38.dp).clip(RoundedCornerShape(50)).background(tint.copy(alpha=.13f)).border(1.dp,tint.copy(alpha=.45f),RoundedCornerShape(50)),contentAlignment=Alignment.Center){Icon(icon,null,tint=tint,modifier=Modifier.size(19.dp))}
+    Column(Modifier.weight(1f)){Text(item.title,color=Pal.text,fontWeight=FontWeight.SemiBold,style=MaterialTheme.typography.bodyMedium,maxLines=2);if(item.detail.isNotBlank())Text(item.detail,color=Pal.muted,style=MaterialTheme.typography.bodySmall,maxLines=1)}
+    Column(horizontalAlignment=Alignment.End){Text(shortTime(item.timestamp),color=Pal.muted,style=MaterialTheme.typography.labelSmall);Text(item.actor,color=Pal.accent,style=MaterialTheme.typography.labelSmall,maxLines=1)}
+   }
+  }
  }
  selected?.let{item->AlertDialog(onDismissRequest={selected=null},title={Text(item.title)},text={Column(verticalArrangement=Arrangement.spacedBy(8.dp)){Tag(item.category);Info("${item.actor} · ${item.timestamp}");Text(item.detail,color=Pal.text)}} ,confirmButton={TextButton(onClick={selected=null}){Text("Close")}})}
 }

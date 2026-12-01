@@ -34,6 +34,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
+import androidx.compose.material.icons.automirrored.outlined.Send
 import androidx.compose.material.icons.outlined.ChevronRight
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -158,16 +159,7 @@ private fun agentColour(agentId:String):Color=when(agentId){"codex"->Color(0xFF7
   Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal=12.dp,vertical=4.dp),horizontalArrangement=Arrangement.spacedBy(6.dp)){
    chats.forEach{item->FilterChip(selected=item.id==chat.id,onClick={onSelect(item)},label={Text(item.title,maxLines=1)})}
   }
-  if(chat.id=="room"&&approvals.isNotEmpty())LazyColumn(Modifier.fillMaxWidth().heightIn(max=188.dp),contentPadding=PaddingValues(horizontal=12.dp),verticalArrangement=Arrangement.spacedBy(8.dp)){
-   itemsIndexed(approvals,key={_,a->"chat-approval-${a.roomId}-${a.id}"}){_,a->Glass{
-    Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(7.dp)){Icon(Icons.Outlined.Shield,null,tint=Pal.amber,modifier=Modifier.size(20.dp));Text("Permission Request",color=Pal.amber,fontWeight=FontWeight.Bold);Info("${a.agentId} · ${a.risk}")}
-    Text(a.title,color=Pal.text,fontWeight=FontWeight.SemiBold);Text(a.resource,color=Pal.accent,style=MaterialTheme.typography.bodySmall);Info(a.detail)
-    if(onApproval!=null)Row(horizontalArrangement=Arrangement.spacedBy(8.dp)){
-     androidx.compose.material3.OutlinedButton(onClick={onApproval(a,false)},modifier=Modifier.weight(1f)){Text("Deny")}
-     Button(onClick={onApproval(a,true)},modifier=Modifier.weight(1f)){Text("Approve Once")}
-    }
-   }}
-  }
+  if(chat.id=="room"&&approvals.isNotEmpty())Box(Modifier.padding(horizontal=12.dp,vertical=4.dp)){ActionRequiredCard(approvals,onApproval)}
   LazyColumn(Modifier.weight(1f).fillMaxWidth(),state=state,contentPadding=PaddingValues(16.dp),verticalArrangement=Arrangement.spacedBy(12.dp)){
    itemsIndexed(messages,key={i,m->m.id.ifBlank{"i$i"}+i}){i,m->Bubble(i-(messages.size-8).coerceAtLeast(0),m)}
    item{Info(if(onSend==null)"You are viewing this conversation. Turn on Phone controls on your PC to reply from here." else "Messages you send here go to the desktop as you.")}
@@ -175,8 +167,10 @@ private fun agentColour(agentId:String):Color=when(agentId){"codex"->Color(0xFF7
   if(onSend!=null){
    var draft by remember{mutableStateOf("")}
    Row(Modifier.fillMaxWidth().padding(horizontal=12.dp,vertical=8.dp),verticalAlignment=Alignment.Bottom,horizontalArrangement=Arrangement.spacedBy(8.dp)){
-    OutlinedTextField(draft,{draft=it.take(1000)},label={Text("Message")},modifier=Modifier.weight(1f),maxLines=4)
-    Button(onClick={onSend(draft.trim());draft=""},enabled=draft.isNotBlank()){Text("Send")}
+    OutlinedTextField(draft,{draft=it.take(1000)},placeholder={Text("Type a message…")},modifier=Modifier.weight(1f),maxLines=4,shape=RoundedCornerShape(24.dp),colors=fieldColors())
+    Box(Modifier.size(48.dp).clip(CircleShape).background(if(draft.isNotBlank())Pal.accent else Pal.panelHi).then(if(draft.isNotBlank())Modifier.pressable{onSend(draft.trim());draft=""} else Modifier),contentAlignment=Alignment.Center){
+     Icon(Icons.AutoMirrored.Outlined.Send,"Send",tint=if(draft.isNotBlank())Pal.bg else Pal.muted,modifier=Modifier.size(20.dp))
+    }
    }
   }
  }
