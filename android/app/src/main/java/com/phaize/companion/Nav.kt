@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
@@ -72,7 +73,7 @@ fun GlassNavBar(items: List<NavItem>, selected: Int, onSelect: (Int) -> Unit) {
 
     val shownIndex = if (dragging) previewIndex else selected.coerceIn(items.indices)
     Column(Modifier.fillMaxWidth().background(Pal.panel)) {
-        if (titleVisible || dragging) {
+        if (dragging) {
             Box(
                 Modifier.fillMaxWidth().padding(top = 7.dp, bottom = 6.dp),
                 contentAlignment = Alignment.Center
@@ -129,7 +130,7 @@ fun GlassNavBar(items: List<NavItem>, selected: Int, onSelect: (Int) -> Unit) {
                         .weight(1f)
                         .height(54.dp)
                         .clip(RoundedCornerShape(12.dp))
-                        .background(if (chosen) Pal.panelHi else Pal.panel)
+                        .background(if (chosen) Pal.accent.copy(alpha = .08f) else Pal.panel)
                         .selectable(selected = chosen, role = Role.Tab, onClick = { reveal(index) })
                         .semantics {
                             if (item.badge > 0) {
@@ -138,7 +139,11 @@ fun GlassNavBar(items: List<NavItem>, selected: Int, onSelect: (Int) -> Unit) {
                         },
                     contentAlignment = Alignment.Center
                 ) {
-                    Icon(item.icon, contentDescription = item.label, tint = foreground, modifier = Modifier.size(23.dp))
+                    if (chosen) Box(Modifier.align(Alignment.TopCenter).width(26.dp).height(3.dp).clip(RoundedCornerShape(2.dp)).background(Pal.accent))
+                    Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                        Icon(item.icon, contentDescription = null, tint = foreground, modifier = Modifier.size(22.dp))
+                        Text(item.label, color = foreground, style = MaterialTheme.typography.labelSmall, fontWeight = if (chosen) FontWeight.Bold else FontWeight.Medium, maxLines = 1)
+                    }
                     if (item.badge > 0) {
                         Text(
                             text = if (item.badge > 9) "9+" else item.badge.toString(),

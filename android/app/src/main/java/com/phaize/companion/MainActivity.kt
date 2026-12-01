@@ -178,11 +178,14 @@ private fun AppHeader(tab: Tab, live: Boolean, connected: Boolean, desktop: Stri
  var approvalPending by remember{mutableStateOf<Pair<Approval,Boolean>?>(null)}
  var agentPending by remember{mutableStateOf<Pair<Agent,String>?>(null)}
  var taskPending by remember{mutableStateOf<WorkTask?>(null)}
+ // The task whose details are open (any tab can open one), and a chat to open once the chat list has loaded.
+ var openTaskId by remember{mutableStateOf<String?>(null)}
+ var wantChat by remember{mutableStateOf<String?>(null)}
  suspend fun refresh(){
   try{
    val new=api.snapshot(base,token)
    val changed=snapshot.roomId.isNotBlank()&&snapshot.roomId!=new.roomId
-   if(changed){openChat=null;chatMessages=emptyList();chatList=ChatList(false,emptyList());reviewPage=null;approvalPending=null;agentPending=null;taskPending=null}
+   if(changed){openTaskId=null;wantChat=null;openChat=null;chatMessages=emptyList();chatList=ChatList(false,emptyList());reviewPage=null;approvalPending=null;agentPending=null;taskPending=null}
    snapshot=new;connected=true;live=new.mode=="live";lastSync=shortTime(java.time.Instant.now().toString())
    notice=when{!live->"Desktop did not confirm live data";changed->"The desktop changed rooms. Previous selections were closed; review the new room before acting.";else->null}
   }
@@ -202,6 +205,7 @@ private fun AppHeader(tab: Tab, live: Boolean, connected: Boolean, desktop: Stri
  suspend fun refreshChats(){
   try{
    chatList=api.chats(base,token);chatsSupported=true
+   wantChat?.let{w->chatList.chats.firstOrNull{it.id==w}?.let{chatMessages=emptyList();openChat=it;wantChat=null}}
    if(openChat==null)openChat=chatList.chats.firstOrNull{it.id=="room"}?:chatList.chats.firstOrNull()
   }
   catch(e:Exception){val m=e.message?:"";if(m.startsWith("HTTP 404")||m.startsWith("HTTP 503"))chatsSupported=false else notice="Chats unavailable: "+m.ifBlank{"offline"}}
@@ -245,10 +249,27 @@ private fun AppHeader(tab: Tab, live: Boolean, connected: Boolean, desktop: Stri
    "Chat","Chats"->tab=Tab.Chat
    "Settings","Pairing"->{tab=Tab.Settings;moreView=if(value=="Pairing")"Pairing" else "Settings"}
    "Log","Errors","Files","History","Changelog","Handoffs"->{tab=Tab.Log;moreView=value}
-   "Security","Approvals","Alerts"->{tab=Tab.Tasks;workView=if(value=="Alerts")"Alerts" else "Approvals"}
+   "Security","Approvals","Alerts"->{tab=Tab.Tasks;workView=if(value=="Alerts")"Alerts" else "Tasks"}
    else->{tab=Tab.Tasks;workView=value}
   }
  }
+ val controlsOn=live&&snapshot.controlsAvailable
+ val shownApprovals=if(live&&snapshot.approvalsAvailable)snapshot.approvals else emptyList()
+ val decide:((Approval,Boolean)->Unit)?=if(live&&snapshot.approvalsAvailable)({a,ok->approvalPending=a to ok}) else null
+ val pauseAll:(()->Unit)?=if(controlsOn)({agentPending=Agent("all","All shared agents","","",null,0,0,roomId=displayedRoomId) to "emergency_stop"}) else null
+ fun pauseAgent(a:AgentView,action:String){agentPending=Agent(a.id,a.name,a.status,"",a.step,0,0,roomId=displayedRoomId) to action}
+ fun chatWith(a:AgentView){
+  val id=a.chatIndex?.let{"agent${it+1}"}?:"room"
+  openTaskId=null;tab=Tab.Chat
+  val found=chatList.chats.firstOrNull{it.id==id}
+  if(found!=null){chatMessages=emptyList();openChat=found} else wantChat=id
+ }
+ val createTask:((String,String,String?,String)->Unit)?=if(controlsOn&&snapshot.tasksAvailable)({title,instructions,assignee,priority->scope.launch{
+  busy=true
+  try{follow(api.createTask(base,token,title,instructions,assignee,priority,snapshot.revision,deviceId,displayedRoomId))}
+  catch(e:Exception){notice=e.message}
+  finally{busy=false}
+ }}) else null
  val navItems=Tab.entries.map{NavItem(it.title,it.icon,if(it==Tab.Tasks&&live&&snapshot.approvalsAvailable)snapshot.approvals.size else 0)}
  Box(Modifier.fillMaxSize().phaizeBackground()){
   Scaffold(containerColor=Color.Transparent,topBar={AppHeader(tab,live,connected,snapshot.host.name,lastSync,if(live&&snapshot.approvalsAvailable)snapshot.approvals.size else 0,{scope.launch{if(connected)refresh()}},{destination("Approvals")})},
@@ -260,33 +281,27 @@ private fun AppHeader(tab: Tab, live: Boolean, connected: Boolean, desktop: Stri
       TextButton(onClick={notice=null}){Text("Dismiss",color=Pal.accent)}
      }
     }
+    val detailTask=openTaskId?.let{id->snapshot.tasks.find{it.id==id}}
+    if(openTaskId!=null) Box(Modifier.weight(1f)){
+     if(detailTask!=null) TaskDetailScreen(detailTask,snapshot,shownApprovals,{openTaskId=null},decide,if(controlsOn){t->taskPending=t}else null,::chatWith)
+     else Column(Modifier.padding(16.dp)){androidx.activity.compose.BackHandler{openTaskId=null};TextButton(onClick={openTaskId=null}){Text("Back")};Info("This task is no longer on your PC's list.")}
+    } else
     AnimatedContent(targetState=tab,modifier=Modifier.weight(1f),transitionSpec={
      val enter=if(anim)fadeIn(tween(160)) else EnterTransition.None
      val exit=if(anim)fadeOut(tween(100)) else ExitTransition.None
      (enter togetherWith exit).using(null)
     },label="tab"){t->
      when(t){
-      Tab.Overview->CompanionHome(snapshot,connected,lastSync,if(live&&snapshot.controlsAvailable)({agentPending=Agent("all","All shared agents","","",null,0,0,roomId=displayedRoomId) to "emergency_stop"}) else null,::destination)
-      Tab.Agents->CompanionAgents(snapshot,live&&snapshot.controlsAvailable){a,action->agentPending=a to action}
-      Tab.Tasks->Segments(listOf("Tasks","Queue","Approvals","Projects","Reviews","Builds","Goals"),workView,{workView=it}){
+      Tab.Overview->OverviewScreen(snapshot,connected,lastSync,controlsOn,shownApprovals,{openTaskId=it},::pauseAgent,::chatWith,pauseAll,::destination)
+      Tab.Agents->AgentsBoard(snapshot,connected,controlsOn,::pauseAgent,::chatWith,{openTaskId=it},pauseAll)
+      Tab.Tasks->Segments(listOf("Tasks","Reviews","Goals","Projects","Builds"),workView,{workView=it}){
        when(workView){
         "Overview"->CompanionWorkOverview(snapshot,briefingPage){destination(it)}
         "Approvals"->Approvals(snapshot,live&&snapshot.approvalsAvailable){a,ok->approvalPending=a to ok}
         "Alerts"->AlertsScreen(connected,extraBusy,alertPage,{workView="Approvals"})
         "Projects"->BriefingScreen(connected,extraBusy,briefingPage,{workView="Projects"})
         "Queue"->TasksPage(snapshot,null,queuedOnly=true)
-        "Tasks"->TasksPage(
-         snapshot,
-         if(live&&snapshot.controlsAvailable){task->taskPending=task}else null,
-         approvals=if(live&&snapshot.approvalsAvailable)snapshot.approvals else emptyList(),
-         onApproval={a,ok->approvalPending=a to ok},
-         onCreate={title,instructions,assignee,priority->scope.launch{
-          busy=true
-          try{follow(api.createTask(base,token,title,instructions,assignee,priority,snapshot.revision,deviceId,displayedRoomId))}
-          catch(e:Exception){notice=e.message}
-          finally{busy=false}
-         }}
-        )
+        "Tasks"->TaskBoard(snapshot,connected,shownApprovals,decide,{openTaskId=it},createTask)
         "Briefing"->BriefingScreen(connected,extraBusy,briefingPage,{workView="Briefing"})
         "Builds"->BuildMonitorScreen(connected,extraBusy,buildFeed,{workView="Builds"})
         "Reviews"->if(live&&snapshot.controlsAvailable)CodeReviewScreen(true,extraBusy,reviewPage,{r,d->scope.launch{try{follow(api.reviewDecision(base,token,r.id,d,r.revision,deviceId,r.roomId))}catch(e:Exception){notice=e.message}};Unit})
